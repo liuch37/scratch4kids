@@ -11,44 +11,58 @@ ctk = pytest.importorskip("customtkinter")
 def app():
     from paint4kids.app import App
 
+    import tkinter
+
     try:
         a = App()
-    except Exception as e:  # no display
+    except tkinter.TclError as e:  # no display
         pytest.skip(f"no display: {e}")
     a.update()
     yield a
     a.destroy()
 
 
-def _top_widget(app, widget):
+def assert_visible(app, widget, holder):
+    """Check a control can be seen.
+
+    Always: it lives inside `holder` (the original bug was a control packed
+    into a sibling frame, which Tk drew on top of it) and it is shown.
+    When its centre is on the screen: the widget there really is this one.
+    On small CI screens the sidebar can run off the bottom; users scroll it.
+    """
     for _ in range(15):
         app.update()
         time.sleep(0.02)
+    assert str(widget).startswith(str(holder) + "."), f"{widget} is not inside {holder}"
+    assert widget.winfo_ismapped(), f"{widget} is not shown"
     x = widget.winfo_rootx() + widget.winfo_width() // 2
     y = widget.winfo_rooty() + widget.winfo_height() // 2
-    return str(app.winfo_containing(x, y))
+    if 0 <= x < app.winfo_screenwidth() and 0 <= y < app.winfo_screenheight():
+        assert str(app.winfo_containing(x, y)).startswith(str(widget)), "covered by another widget"
+
+
+def _scale_entry(app):
+    return next(w for w in app.scale_frame.winfo_children() if isinstance(w, ctk.CTkEntry))
 
 
 def test_scale_box_visible_for_original_size(app):
     """Regression: the Scale box was drawn underneath its container frame."""
-    entry = next(w for w in app.scale_frame.winfo_children() if isinstance(w, ctk.CTkEntry))
     app.paper_var.set("Original size")
     app._on_paper_change()
-    assert _top_widget(app, entry).startswith(str(entry))
+    assert_visible(app, _scale_entry(app), app.mode_holder)
 
 
 def test_page_direction_visible_for_paper(app):
     app.paper_var.set("A4")
     app._on_paper_change()
-    assert _top_widget(app, app.orient_frame).startswith(str(app.orient_frame))
+    assert_visible(app, app.orient_frame, app.mode_holder)
 
 
 @pytest.mark.parametrize("paper", ["A4", "Letter", "Original size"])
 def test_scale_box_visible_for_every_paper(app, paper):
-    entry = next(w for w in app.scale_frame.winfo_children() if isinstance(w, ctk.CTkEntry))
     app.paper_var.set(paper)
     app._on_paper_change()
-    assert _top_widget(app, entry).startswith(str(entry))
+    assert_visible(app, _scale_entry(app), app.mode_holder)
 
 
 def test_info_shows_print_size_and_cap(app, tmp_path):
