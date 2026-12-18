@@ -68,3 +68,16 @@ def test_info_shows_print_size_and_cap(app, tmp_path):
     app.scale_var.set("0")
     app.update()
     assert "bigger than 0" in app.info_label.cget("text")
+
+
+def test_selftest_passes(tmp_path):
+    from paint4kids.app import selftest
+
+    try:
+        rc = selftest(str(tmp_path))
+    except Exception as e:  # no display
+        pytest.skip(str(e))
+    report = (tmp_path / "selftest.txt").read_text()
+    if rc != 0 and ("display" in report.lower() or "TclError" in report):
+        pytest.skip("no display")
+    assert rc == 0, report

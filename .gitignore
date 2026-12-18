@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Paint4Kids build recipe must be committed
+!paint4kids.spec

@@ -1,0 +1,79 @@
+# Builds Paint4Kids.exe on Windows.
+#  - Every push to main / pull request: test, build, and keep the exe as a
+#    downloadable artifact (Actions tab -> run -> "Paint4Kids-windows").
+#  - Pushing a tag like v0.2.0: same, plus publish a GitHub Release with the exe.
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install dependencies (from uv.lock)
+        run: uv sync --locked
+
+      - name: Run tests
+        run: uv run pytest -v
+
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = uv run python -c "import paint4kids; print(paint4kids.__version__)"
+          if ("v$v" -ne "${{ github.ref_name }}") {
+            Write-Error "Tag ${{ github.ref_name }} does not match app version $v (paint4kids/__init__.py)"
+            exit 1
+          }
+
+      - name: Build exe
+        run: uv run pyinstaller paint4kids.spec --noconfirm
+
+      - name: Self-test the built exe
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "selftest"
+          $p = Start-Process -FilePath "dist\Paint4Kids.exe" -ArgumentList "--selftest", "`"$out`"" -Wait -PassThru
+          Get-Content (Join-Path $out "selftest.txt")
+          if ($p.ExitCode -ne 0) { Write-Error "Self-test failed (exit $($p.ExitCode))"; exit 1 }
+          "{0:N1} MB" -f ((Get-Item dist\Paint4Kids.exe).Length / 1MB)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Paint4Kids-windows
+          path: dist/Paint4Kids.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Paint4Kids-windows
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: Paint4Kids.exe
+          generate_release_notes: true
+          body: |
+            **Download `Paint4Kids.exe` below and double-click it.** No install needed.
+
+            First time only: Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.

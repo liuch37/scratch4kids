@@ -142,3 +142,13 @@ def test_printed_line_width_same_at_any_paper_scale():
 
     full, half = line_px(1), line_px(0.5)
     assert abs(full - half) <= 0.15 * full  # without line_ref, half would be ~50% thinner
+
+
+def test_version_matches_pyproject():
+    import tomllib
+    from pathlib import Path
+
+    import paint4kids
+
+    data = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert data["project"]["version"] == paint4kids.__version__

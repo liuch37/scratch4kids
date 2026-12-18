@@ -7,7 +7,9 @@ import queue
 import subprocess
 import sys
 import threading
-from tkinter import filedialog, messagebox
+import traceback
+from pathlib import Path
+from tkinter import PhotoImage, filedialog, messagebox
 
 import customtkinter as ctk
 from PIL import Image
@@ -27,6 +29,12 @@ PREVIEW_LONG_SIDE = 1000
 GREEN = "#2e9e5b"
 GREEN_HOVER = "#25834a"
 PANEL_BG = "#f2f4f7"
+
+
+def resource_path(name: str) -> Path:
+    """Path to a bundled file, both from source and inside the PyInstaller exe."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / "assets" / name
 
 
 def open_folder_of(path: str) -> None:
@@ -53,6 +61,7 @@ class App(*_DND_BASE):
                 self.TkdndVersion = None
 
         self.title(f"Paint4Kids {__version__}")
+        self._set_icon()
         self.geometry("1200x740")
         self.minsize(1000, 640)
 
@@ -85,6 +94,16 @@ class App(*_DND_BASE):
                 self.dnd_bind("<<Drop>>", self._on_drop)
             except Exception:
                 pass
+
+    def _set_icon(self) -> None:
+        try:
+            if sys.platform == "win32" and resource_path("paint4kids.ico").exists():
+                self.iconbitmap(default=str(resource_path("paint4kids.ico")))
+            elif resource_path("paint4kids.png").exists():
+                self._icon = PhotoImage(file=str(resource_path("paint4kids.png")))
+                self.iconphoto(True, self._icon)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ UI
     def _build_sidebar(self) -> None:
@@ -444,9 +463,54 @@ class App(*_DND_BASE):
         self.after(40, self._poll_ui_queue)
 
 
+def selftest(out_dir: str) -> int:
+    """Check the packaged app works: GUI starts, every format saves.
+
+    Writes selftest.txt into out_dir ("OK" or the error), because a windowed
+    exe has no console to print to. Used by the GitHub Actions build.
+    """
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    report = out / "selftest.txt"
+    try:
+        import numpy as np
+
+        rng = np.random.default_rng(0)
+        src_path = out / "input.jpg"
+        Image.fromarray(rng.integers(0, 255, (300, 400, 3), dtype=np.uint8)).save(src_path)
+
+        app = App()
+        app.update()
+        app.load_path(str(src_path))
+        for _ in range(100):
+            app.update()
+            if app.edges_prev is not None:
+                break
+            app.after(30)
+        assert app.edges_prev is not None, "preview was not produced"
+        dnd = bool(getattr(app, "TkdndVersion", None))
+        app.destroy()
+        assert dnd, "drag and drop (tkdnd) did not load"
+
+        src = core.load_image(str(src_path))
+        for paper in ("A4", "Letter", core.ORIGINAL):
+            for ext in (".png", ".jpg", ".pdf"):
+                plan = core.plan_output(src.size, paper, scale=0.5, force_paper=(ext == ".pdf"))
+                f = out / f"out_{paper.split()[0]}{ext}"
+                core.save_image(core.render_output(src, plan, 5, 4), str(f))
+                assert f.stat().st_size > 0, f
+        report.write_text(f"OK {__version__}\n")
+        return 0
+    except Exception:
+        report.write_text("FAIL\n" + traceback.format_exc())
+        return 1
+
+
 def main(argv: list[str] | None = None) -> None:
-    app = App()
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--selftest"]:
+        sys.exit(selftest(argv[1] if len(argv) > 1 else "selftest-out"))
+    app = App()
     if argv and os.path.isfile(argv[0]):
         app.after(200, lambda: app.load_path(argv[0]))
     app.mainloop()
