@@ -27,8 +27,9 @@ def assert_visible(app, widget, holder):
 
     Always: it lives inside `holder` (the original bug was a control packed
     into a sibling frame, which Tk drew on top of it) and it is shown.
-    When its centre is on the screen: the widget there really is this one.
-    On small CI screens the sidebar can run off the bottom; users scroll it.
+    And no other widget of ours is drawn on top of it. If nothing of ours is
+    at that point (small CI screens: the sidebar runs off the window, users
+    scroll it), Tk returns None and the overlap check is skipped.
     """
     for _ in range(15):
         app.update()
@@ -37,8 +38,9 @@ def assert_visible(app, widget, holder):
     assert widget.winfo_ismapped(), f"{widget} is not shown"
     x = widget.winfo_rootx() + widget.winfo_width() // 2
     y = widget.winfo_rooty() + widget.winfo_height() // 2
-    if 0 <= x < app.winfo_screenwidth() and 0 <= y < app.winfo_screenheight():
-        assert str(app.winfo_containing(x, y)).startswith(str(widget)), "covered by another widget"
+    top = app.winfo_containing(x, y)
+    if top is not None:
+        assert str(top).startswith(str(widget)), f"covered by {top}"
 
 
 def _scale_entry(app):
