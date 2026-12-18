@@ -120,7 +120,12 @@ class App(*_DND_BASE):
             command=lambda _v: self._on_paper_change(),
         ).pack(fill="x", padx=14, pady=(2, 6))
 
-        self.orient_frame = ctk.CTkFrame(sb, fg_color="transparent")
+        # Holder for the options that change with the paper choice. The option
+        # frames must be its children, otherwise Tk draws them underneath it.
+        self.mode_holder = ctk.CTkFrame(sb, fg_color="transparent")
+        self.mode_holder.pack(fill="x", padx=14)
+
+        self.orient_frame = ctk.CTkFrame(self.mode_holder, fg_color="transparent")
         ctk.CTkLabel(self.orient_frame, text="Page direction", font=self.f_small).pack(anchor="w")
         self.orient_var = ctk.StringVar(value="Auto")
         ctk.CTkSegmentedButton(
@@ -128,7 +133,7 @@ class App(*_DND_BASE):
             command=lambda _v: self._update_output_info(),
         ).pack(fill="x", pady=(0, 4))
 
-        self.scale_frame = ctk.CTkFrame(sb, fg_color="transparent")
+        self.scale_frame = ctk.CTkFrame(self.mode_holder, fg_color="transparent")
         ctk.CTkLabel(self.scale_frame, text="Scale (1 = same size, 2 = twice as big)", font=self.f_small).pack(
             anchor="w"
         )
@@ -136,8 +141,6 @@ class App(*_DND_BASE):
         self.scale_var.trace_add("write", lambda *_: self._update_output_info())
         ctk.CTkEntry(self.scale_frame, textvariable=self.scale_var, font=self.f_body, height=36).pack(fill="x")
 
-        self.mode_holder = ctk.CTkFrame(sb, fg_color="transparent")
-        self.mode_holder.pack(fill="x", padx=14)
         self.info_label = ctk.CTkLabel(
             sb, text="", font=self.f_small, text_color="#444", wraplength=260, justify="left"
         )
@@ -220,9 +223,9 @@ class App(*_DND_BASE):
         for f in (self.orient_frame, self.scale_frame):
             f.pack_forget()
         if self.paper_var.get() == core.ORIGINAL:
-            self.scale_frame.pack(in_=self.mode_holder, fill="x", pady=(0, 4))
+            self.scale_frame.pack(fill="x", pady=(0, 4))
         else:
-            self.orient_frame.pack(in_=self.mode_holder, fill="x")
+            self.orient_frame.pack(fill="x")
         self._update_output_info()
 
     def _parse_scale(self) -> float | None:
