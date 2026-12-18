@@ -10,6 +10,7 @@ dependencies = [
     "opencv-python-headless>=4.9",
     "pillow>=10.3",
     "pillow-heif>=0.16",
+    "tkinterdnd2>=0.7.0",
 ]
 
 [dependency-groups]

@@ -19,6 +19,14 @@ uv run pytest
 
 Without uv: `python -m venv .venv`, activate it, then `pip install -r requirements.txt -r requirements-dev.txt`.
 
+### Run the app
+
+```
+uv run python -m paint4kids
+```
+
+You can also pass an image path: `uv run python -m paint4kids picture.png`.
+
 ### Updating dependencies
 
 Edit `pyproject.toml`, then run:

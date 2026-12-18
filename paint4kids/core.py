@@ -66,16 +66,22 @@ def compute_edges(img: Image.Image, detail: int = 5, thickness: int = 4) -> Imag
     detail = int(min(10, max(1, detail)))
     thickness = int(min(10, max(1, thickness)))
 
-    gray = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2GRAY)
-    h, w = gray.shape
+    # Work in Lab color so boundaries between colors of equal brightness
+    # (e.g. yellow face on a light blue sky) are found too.
+    lab = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2LAB)
+    h, w = lab.shape[:2]
     unit = max(h, w) / 800.0  # 1.0 for an 800px-wide image
 
     # Smooth out texture and JPEG noise, keep real outlines.
     sigma = max(0.6, 0.9 * unit)
-    blurred = cv2.GaussianBlur(gray, (0, 0), sigma)
+    blurred = cv2.GaussianBlur(lab, (0, 0), sigma)
 
     high = 210 - (detail - 1) * 17  # 210 .. 57
-    edges = cv2.Canny(blurred, high * 0.4, high)
+    edges = np.zeros((h, w), np.uint8)
+    for c in range(3):
+        # Lab a/b channels span a smaller range than L, so be more sensitive there.
+        t = high if c == 0 else high * 0.6
+        edges |= cv2.Canny(np.ascontiguousarray(blurred[:, :, c]), t * 0.4, t)
 
     # Join tiny gaps so outlines are closed and easy to cut around.
     k = _odd(max(3, int(round(2 * unit))))

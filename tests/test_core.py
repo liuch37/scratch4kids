@@ -90,3 +90,9 @@ def test_load_transparent_png_flattens_to_white(tmp_path):
     p = tmp_path / "t.png"
     Image.new("RGBA", (10, 10), (0, 0, 0, 0)).save(p)
     assert core.load_image(str(p)).getpixel((5, 5)) == (255, 255, 255)
+
+
+def test_finds_edge_between_colors_of_equal_brightness():
+    img = Image.new("RGB", (400, 400), (150, 215, 255))  # light blue
+    ImageDraw.Draw(img).ellipse((100, 100, 300, 300), fill=(255, 200, 60))  # yellow, same gray
+    assert dark_ratio(core.compute_edges(img, 5, 4)) > 0.003
