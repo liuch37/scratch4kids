@@ -1,0 +1,25 @@
+[project]
+name = "paint4kids"
+version = "0.1.0"
+description = "Turn cartoon images into clean black-on-white edge drawings for coloring."
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "customtkinter>=5.2",
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+    "pillow>=10.3",
+    "pillow-heif>=0.16",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pyinstaller>=6",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

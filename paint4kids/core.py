@@ -1,0 +1,186 @@
+"""Image processing for Paint4Kids: edge extraction, sizing and saving.
+
+No GUI code lives here so it can be tested on its own.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+try:  # optional: iPhone HEIC photos
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+except Exception:  # pragma: no cover
+    pass
+
+PRINT_DPI = 300
+MARGIN_MM = 10
+# Page sizes in millimetres (portrait).
+PAPERS_MM = {"A4": (210.0, 297.0), "Letter": (215.9, 279.4)}
+ORIGINAL = "Original size"
+WARN_MEGAPIXELS = 100
+
+OPEN_EXTENSIONS = (
+    ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic", ".heif",
+)
+
+
+# --------------------------------------------------------------------------
+# Loading
+# --------------------------------------------------------------------------
+def load_image(path: str) -> Image.Image:
+    """Open any common image, fix phone rotation, flatten transparency on white."""
+    img = Image.open(path)
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        bg.alpha_composite(rgba)
+        return bg.convert("RGB")
+    return img.convert("RGB")
+
+
+# --------------------------------------------------------------------------
+# Edge extraction
+# --------------------------------------------------------------------------
+def _odd(n: int) -> int:
+    return n if n % 2 == 1 else n + 1
+
+
+def compute_edges(img: Image.Image, detail: int = 5, thickness: int = 4) -> Image.Image:
+    """Return black edges on a white background (mode "L").
+
+    All sizes are relative to the image's long side, so the result looks the
+    same at any resolution (preview and saved file match).
+
+    detail    1 (only the main outlines) .. 10 (lots of fine lines)
+    thickness 1 (thin) .. 10 (bold)
+    """
+    detail = int(min(10, max(1, detail)))
+    thickness = int(min(10, max(1, thickness)))
+
+    gray = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    h, w = gray.shape
+    unit = max(h, w) / 800.0  # 1.0 for an 800px-wide image
+
+    # Smooth out texture and JPEG noise, keep real outlines.
+    sigma = max(0.6, 0.9 * unit)
+    blurred = cv2.GaussianBlur(gray, (0, 0), sigma)
+
+    high = 210 - (detail - 1) * 17  # 210 .. 57
+    edges = cv2.Canny(blurred, high * 0.4, high)
+
+    # Join tiny gaps so outlines are closed and easy to cut around.
+    k = _odd(max(3, int(round(2 * unit))))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+
+    # Drop specks (more are dropped at low detail).
+    min_area = (55 - detail * 4) * unit * unit
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(edges, connectivity=8)
+    if n > 1:
+        keep = np.zeros(n, dtype=bool)
+        keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= min_area
+        edges = np.where(keep[labels], 255, 0).astype(np.uint8)
+
+    # Thickness.
+    width = max(1, int(round(unit * (0.8 + (thickness - 1) * 0.95))))
+    if width > 1:
+        kd = _odd(width)
+        edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kd, kd)))
+
+    # Soft edges look nicer on screen and in print.
+    edges = cv2.GaussianBlur(edges, (0, 0), max(0.5, 0.35 * unit))
+    return Image.fromarray(255 - edges, mode="L")
+
+
+# --------------------------------------------------------------------------
+# Output sizing
+# --------------------------------------------------------------------------
+@dataclass
+class OutputPlan:
+    image_size: tuple[int, int]  # edge image size in pixels
+    page_size: tuple[int, int] | None  # full page in pixels, or None (no page)
+    megapixels: float
+
+
+def _page_px(paper: str, landscape: bool) -> tuple[int, int]:
+    wmm, hmm = PAPERS_MM[paper]
+    if landscape:
+        wmm, hmm = hmm, wmm
+    return round(wmm / 25.4 * PRINT_DPI), round(hmm / 25.4 * PRINT_DPI)
+
+
+def plan_output(
+    src_size: tuple[int, int],
+    paper: str,
+    orientation: str = "Auto",
+    scale: float = 1.0,
+    force_paper: bool = False,
+) -> OutputPlan:
+    """Work out output pixel sizes.
+
+    paper == ORIGINAL: image is src size * scale and there is no page
+    (unless force_paper, used for PDF, which fits onto A4).
+    """
+    sw, sh = src_size
+    if paper == ORIGINAL and not force_paper:
+        w = max(1, round(sw * scale))
+        h = max(1, round(sh * scale))
+        return OutputPlan((w, h), None, w * h / 1e6)
+
+    if paper == ORIGINAL:
+        paper = "A4"
+    if orientation == "Landscape":
+        landscape = True
+    elif orientation == "Portrait":
+        landscape = False
+    else:
+        landscape = sw > sh
+    pw, ph = _page_px(paper, landscape)
+    margin = round(MARGIN_MM / 25.4 * PRINT_DPI)
+    aw, ah = pw - 2 * margin, ph - 2 * margin
+    f = min(aw / sw, ah / sh)
+    w, h = max(1, round(sw * f)), max(1, round(sh * f))
+    return OutputPlan((w, h), (pw, ph), w * h / 1e6)
+
+
+def render_output(src: Image.Image, plan: OutputPlan, detail: int, thickness: int) -> Image.Image:
+    """Build the final image: resize first, then detect edges at full resolution."""
+    big = src.resize(plan.image_size, Image.LANCZOS)
+    edges = compute_edges(big, detail, thickness)
+    if plan.page_size is None:
+        return edges
+    page = Image.new("L", plan.page_size, 255)
+    page.paste(edges, ((plan.page_size[0] - edges.width) // 2, (plan.page_size[1] - edges.height) // 2))
+    return page
+
+
+def save_image(img: Image.Image, path: str) -> None:
+    ext = os.path.splitext(path)[1].lower()
+    dpi = (PRINT_DPI, PRINT_DPI)
+    if ext == ".pdf":
+        img.convert("RGB").save(path, "PDF", resolution=PRINT_DPI)
+    elif ext in (".jpg", ".jpeg"):
+        img.convert("RGB").save(path, "JPEG", quality=95, dpi=dpi)
+    else:
+        img.save(path, "PNG", dpi=dpi)
+
+
+def too_big(plan: OutputPlan) -> bool:
+    return plan.megapixels > WARN_MEGAPIXELS
+
+
+def fit_preview_source(img: Image.Image, long_side: int = 1000) -> Image.Image:
+    """Downscaled copy used for the live preview."""
+    f = long_side / max(img.size)
+    if f >= 1:
+        return img.copy()
+    return img.resize((max(1, math.floor(img.width * f)), max(1, math.floor(img.height * f))), Image.LANCZOS)
