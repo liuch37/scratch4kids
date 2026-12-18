@@ -134,9 +134,8 @@ class App(*_DND_BASE):
         ).pack(fill="x", pady=(0, 4))
 
         self.scale_frame = ctk.CTkFrame(self.mode_holder, fg_color="transparent")
-        ctk.CTkLabel(self.scale_frame, text="Scale (1 = same size, 2 = twice as big)", font=self.f_small).pack(
-            anchor="w"
-        )
+        self.scale_hint = ctk.CTkLabel(self.scale_frame, text="", font=self.f_small)
+        self.scale_hint.pack(anchor="w")
         self.scale_var = ctk.StringVar(value="1")
         self.scale_var.trace_add("write", lambda *_: self._update_output_info())
         ctk.CTkEntry(self.scale_frame, textvariable=self.scale_var, font=self.f_body, height=36).pack(fill="x")
@@ -223,9 +222,11 @@ class App(*_DND_BASE):
         for f in (self.orient_frame, self.scale_frame):
             f.pack_forget()
         if self.paper_var.get() == core.ORIGINAL:
-            self.scale_frame.pack(fill="x", pady=(0, 4))
+            self.scale_hint.configure(text="Scale (1 = same size, 2 = twice as big)")
         else:
+            self.scale_hint.configure(text="Scale (1 = fill the page, 0.5 = half size)")
             self.orient_frame.pack(fill="x")
+        self.scale_frame.pack(fill="x", pady=(0, 4))
         self._update_output_info()
 
     def _parse_scale(self) -> float | None:
@@ -241,15 +242,13 @@ class App(*_DND_BASE):
         fmt = self.fmt_var.get()
         paper = self.paper_var.get()
         scale = self._parse_scale()
-        if paper == core.ORIGINAL and scale is None:
+        if scale is None:
             return None
-        return core.plan_output(
-            self.src.size, paper, self.orient_var.get(), scale or 1.0, force_paper=(fmt == "PDF")
-        )
+        return core.plan_output(self.src.size, paper, self.orient_var.get(), scale, force_paper=(fmt == "PDF"))
 
     def _update_output_info(self) -> None:
         paper = self.paper_var.get()
-        if paper == core.ORIGINAL and self._parse_scale() is None:
+        if self._parse_scale() is None:
             self.info_label.configure(text="Please type a number bigger than 0.", text_color="#c0392b")
             return
         if self.src is None:
@@ -263,7 +262,10 @@ class App(*_DND_BASE):
             pw, ph = plan.page_size
             name = "A4" if paper in ("A4", core.ORIGINAL) else paper
             kind = "landscape" if pw > ph else "portrait"
-            text = f"Prints on {name} paper ({kind}). Picture: {w} × {h} px."
+            cm = lambda px: px / core.PRINT_DPI * 2.54  # noqa: E731
+            text = f"Prints on {name} paper ({kind}). Picture: {cm(w):.1f} × {cm(h):.1f} cm."
+            if (self._parse_scale() or 1) > 1:
+                text += " It already fills the page (1 is the biggest)."
             if self.fmt_var.get() == "PDF" and paper == core.ORIGINAL:
                 text += " PDF is always fitted to A4."
         else:
@@ -396,7 +398,7 @@ class App(*_DND_BASE):
             pext = ext
         # The file type in the name wins, so the plan must match it.
         plan = core.plan_output(
-            self.src.size, self.paper_var.get(), self.orient_var.get(), self._parse_scale() or 1.0,
+            self.src.size, self.paper_var.get(), self.orient_var.get(), self._parse_scale(),
             force_paper=(pext == ".pdf"),
         )
         if core.too_big(plan) and not messagebox.askokcancel(

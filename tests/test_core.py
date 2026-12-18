@@ -109,3 +109,36 @@ def test_soft_photo_output_matches_preview_at_any_size():
         out = core.render_output(src, plan, 5, 4)
         assert abs(dark_ratio(out) - dark_ratio(preview)) < 0.01, (paper, scale)
         assert dark_ratio(out) > 0.005
+
+
+def test_scale_on_paper_shrinks_and_caps_at_full_page():
+    full = core.plan_output((600, 400), "A4")
+    half = core.plan_output((600, 400), "A4", scale=0.5)
+    big = core.plan_output((600, 400), "Letter", scale=3)
+    assert half.page_size == full.page_size
+    assert abs(half.image_size[0] - full.image_size[0] / 2) <= 1
+    assert abs(half.image_size[1] - full.image_size[1] / 2) <= 1
+    assert big.image_size == core.plan_output((600, 400), "Letter").image_size
+
+
+def test_half_scale_page_is_centered_with_white_border():
+    src = cartoon()
+    plan = core.plan_output(src.size, "A4", scale=0.5)
+    page = np.asarray(core.render_output(src, plan, 5, 5))
+    ys, xs = np.nonzero(page < 128)
+    pw, ph = plan.page_size
+    assert abs((xs.min() + xs.max()) / 2 - pw / 2) < pw * 0.05
+    assert abs((ys.min() + ys.max()) / 2 - ph / 2) < ph * 0.05
+    assert xs.min() > pw * 0.2 and ys.min() > ph * 0.2
+
+
+def test_printed_line_width_same_at_any_paper_scale():
+    def line_px(scale):
+        plan = core.plan_output((600, 400), "A4", scale=scale)
+        img = Image.new("RGB", (600, 400), "white")
+        ImageDraw.Draw(img).rectangle((0, 0, 299, 399), fill="black")  # one vertical edge
+        row = np.asarray(core.render_output(img, plan, 5, 6))[plan.page_size[1] // 2]
+        return int((row < 128).sum())
+
+    full, half = line_px(1), line_px(0.5)
+    assert abs(full - half) <= 0.15 * full  # without line_ref, half would be ~50% thinner

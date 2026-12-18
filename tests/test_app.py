@@ -41,3 +41,30 @@ def test_page_direction_visible_for_paper(app):
     app.paper_var.set("A4")
     app._on_paper_change()
     assert _top_widget(app, app.orient_frame).startswith(str(app.orient_frame))
+
+
+@pytest.mark.parametrize("paper", ["A4", "Letter", "Original size"])
+def test_scale_box_visible_for_every_paper(app, paper):
+    entry = next(w for w in app.scale_frame.winfo_children() if isinstance(w, ctk.CTkEntry))
+    app.paper_var.set(paper)
+    app._on_paper_change()
+    assert _top_widget(app, entry).startswith(str(entry))
+
+
+def test_info_shows_print_size_and_cap(app, tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "x.png"
+    Image.new("RGB", (600, 400), "white").save(p)
+    app.load_path(str(p))
+    app.paper_var.set("A4")
+    app._on_paper_change()
+    app.scale_var.set("0.5")
+    app.update()
+    assert "cm" in app.info_label.cget("text")
+    app.scale_var.set("2")
+    app.update()
+    assert "fills the page" in app.info_label.cget("text")
+    app.scale_var.set("0")
+    app.update()
+    assert "bigger than 0" in app.info_label.cget("text")

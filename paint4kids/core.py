@@ -58,7 +58,11 @@ DETECT_LONG_SIDE = 1000  # edges are always detected at this size
 
 
 def compute_edges(
-    img: Image.Image, detail: int = 5, thickness: int = 4, out_size: tuple[int, int] | None = None
+    img: Image.Image,
+    detail: int = 5,
+    thickness: int = 4,
+    out_size: tuple[int, int] | None = None,
+    line_ref: int | None = None,
 ) -> Image.Image:
     """Return black edges on a white background (mode "L").
 
@@ -69,6 +73,8 @@ def compute_edges(
 
     detail    1 (only the main outlines) .. 10 (lots of fine lines)
     thickness 1 (thin) .. 10 (bold)
+    line_ref  long side (px) that line thickness is measured against;
+              defaults to the output's long side
     """
     detail = int(min(10, max(1, detail)))
     thickness = int(min(10, max(1, thickness)))
@@ -117,7 +123,7 @@ def compute_edges(
         edges = np.where(edges > 90, 255, 0).astype(np.uint8)
 
     # --- thickness, relative to the output's long side ------------------
-    ounit = max(out_w, out_h) / 800.0
+    ounit = (line_ref or max(out_w, out_h)) / 800.0
     width = max(1, int(round(ounit * (0.8 + (thickness - 1) * 0.95))))
     if width > 1:
         kd = _odd(width)
@@ -136,6 +142,7 @@ class OutputPlan:
     image_size: tuple[int, int]  # edge image size in pixels
     page_size: tuple[int, int] | None  # full page in pixels, or None (no page)
     megapixels: float
+    line_ref: int | None = None  # long side for line thickness (full-page size on paper)
 
 
 def _page_px(paper: str, landscape: bool) -> tuple[int, int]:
@@ -156,6 +163,9 @@ def plan_output(
 
     paper == ORIGINAL: image is src size * scale and there is no page
     (unless force_paper, used for PDF, which fits onto A4).
+    On a page, scale is the share of the printable area: 1 fills it,
+    0.5 is half as big, centered. Values above 1 are treated as 1 so the
+    picture never runs off the paper.
     """
     sw, sh = src_size
     if paper == ORIGINAL and not force_paper:
@@ -174,14 +184,16 @@ def plan_output(
     pw, ph = _page_px(paper, landscape)
     margin = round(MARGIN_MM / 25.4 * PRINT_DPI)
     aw, ah = pw - 2 * margin, ph - 2 * margin
-    f = min(aw / sw, ah / sh)
+    fit = min(aw / sw, ah / sh)
+    f = fit * min(1.0, scale)
     w, h = max(1, round(sw * f)), max(1, round(sh * f))
-    return OutputPlan((w, h), (pw, ph), w * h / 1e6)
+    # Lines keep the same printed width at any scale.
+    return OutputPlan((w, h), (pw, ph), w * h / 1e6, line_ref=round(max(sw, sh) * fit))
 
 
 def render_output(src: Image.Image, plan: OutputPlan, detail: int, thickness: int) -> Image.Image:
     """Build the final image: detect edges, then draw them at the output size."""
-    edges = compute_edges(src, detail, thickness, out_size=plan.image_size)
+    edges = compute_edges(src, detail, thickness, out_size=plan.image_size, line_ref=plan.line_ref)
     if plan.page_size is None:
         return edges
     page = Image.new("L", plan.page_size, 255)
