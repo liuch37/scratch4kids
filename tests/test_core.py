@@ -96,3 +96,16 @@ def test_finds_edge_between_colors_of_equal_brightness():
     img = Image.new("RGB", (400, 400), (150, 215, 255))  # light blue
     ImageDraw.Draw(img).ellipse((100, 100, 300, 300), fill=(255, 200, 60))  # yellow, same gray
     assert dark_ratio(core.compute_edges(img, 5, 4)) > 0.003
+
+
+def test_soft_photo_output_matches_preview_at_any_size():
+    """Regression: a soft-edged photo saved at A4 size came out blank."""
+    from tests.photo_fixture import photo
+
+    src = photo()
+    preview = core.compute_edges(core.fit_preview_source(src), 5, 4)
+    for paper, scale in (("A4", 1), ("Letter", 1), (core.ORIGINAL, 3), (core.ORIGINAL, 0.5)):
+        plan = core.plan_output(src.size, paper, scale=scale)
+        out = core.render_output(src, plan, 5, 4)
+        assert abs(dark_ratio(out) - dark_ratio(preview)) < 0.01, (paper, scale)
+        assert dark_ratio(out) > 0.005

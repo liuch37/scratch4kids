@@ -54,27 +54,42 @@ def _odd(n: int) -> int:
     return n if n % 2 == 1 else n + 1
 
 
-def compute_edges(img: Image.Image, detail: int = 5, thickness: int = 4) -> Image.Image:
+DETECT_LONG_SIDE = 1000  # edges are always detected at this size
+
+
+def compute_edges(
+    img: Image.Image, detail: int = 5, thickness: int = 4, out_size: tuple[int, int] | None = None
+) -> Image.Image:
     """Return black edges on a white background (mode "L").
 
-    All sizes are relative to the image's long side, so the result looks the
-    same at any resolution (preview and saved file match).
+    Detection always runs at a fixed working size, so the result does not
+    depend on the picture's resolution (what you see in the preview is what
+    you get in the saved file). The line map is then scaled to out_size
+    (default: the input size) and thickened there, which keeps lines sharp.
 
     detail    1 (only the main outlines) .. 10 (lots of fine lines)
     thickness 1 (thin) .. 10 (bold)
     """
     detail = int(min(10, max(1, detail)))
     thickness = int(min(10, max(1, thickness)))
+    out_w, out_h = out_size or img.size
 
+    # --- detect at the working size -----------------------------------
+    f = DETECT_LONG_SIDE / max(img.size)
+    work = img.convert("RGB")
+    if abs(f - 1) > 1e-6:
+        work = work.resize(
+            (max(1, round(img.width * f)), max(1, round(img.height * f))),
+            Image.LANCZOS if f < 1 else Image.BICUBIC,
+        )
     # Work in Lab color so boundaries between colors of equal brightness
     # (e.g. yellow face on a light blue sky) are found too.
-    lab = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2LAB)
+    lab = cv2.cvtColor(np.asarray(work), cv2.COLOR_RGB2LAB)
     h, w = lab.shape[:2]
-    unit = max(h, w) / 800.0  # 1.0 for an 800px-wide image
+    unit = max(h, w) / 800.0
 
-    # Smooth out texture and JPEG noise, keep real outlines.
-    sigma = max(0.6, 0.9 * unit)
-    blurred = cv2.GaussianBlur(lab, (0, 0), sigma)
+    # Smooth out texture and noise, keep real outlines.
+    blurred = cv2.GaussianBlur(lab, (0, 0), max(0.6, 0.9 * unit))
 
     high = 210 - (detail - 1) * 17  # 210 .. 57
     edges = np.zeros((h, w), np.uint8)
@@ -96,14 +111,20 @@ def compute_edges(img: Image.Image, detail: int = 5, thickness: int = 4) -> Imag
         keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= min_area
         edges = np.where(keep[labels], 255, 0).astype(np.uint8)
 
-    # Thickness.
-    width = max(1, int(round(unit * (0.8 + (thickness - 1) * 0.95))))
+    # --- scale the line map to the output size ------------------------
+    if (out_w, out_h) != (w, h):
+        edges = cv2.resize(edges, (out_w, out_h), interpolation=cv2.INTER_CUBIC)
+        edges = np.where(edges > 90, 255, 0).astype(np.uint8)
+
+    # --- thickness, relative to the output's long side ------------------
+    ounit = max(out_w, out_h) / 800.0
+    width = max(1, int(round(ounit * (0.8 + (thickness - 1) * 0.95))))
     if width > 1:
         kd = _odd(width)
         edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kd, kd)))
 
     # Soft edges look nicer on screen and in print.
-    edges = cv2.GaussianBlur(edges, (0, 0), max(0.5, 0.35 * unit))
+    edges = cv2.GaussianBlur(edges, (0, 0), max(0.5, 0.35 * ounit))
     return Image.fromarray(255 - edges, mode="L")
 
 
@@ -159,9 +180,8 @@ def plan_output(
 
 
 def render_output(src: Image.Image, plan: OutputPlan, detail: int, thickness: int) -> Image.Image:
-    """Build the final image: resize first, then detect edges at full resolution."""
-    big = src.resize(plan.image_size, Image.LANCZOS)
-    edges = compute_edges(big, detail, thickness)
+    """Build the final image: detect edges, then draw them at the output size."""
+    edges = compute_edges(src, detail, thickness, out_size=plan.image_size)
     if plan.page_size is None:
         return edges
     page = Image.new("L", plan.page_size, 255)
